@@ -1,4 +1,4 @@
-name: jusnity-lab-d25-main
+name: jusnity-lab-d25-solution
 
 services:
   db:
@@ -9,8 +9,10 @@ services:
       POSTGRES_PASSWORD: demo_pg_root_pass_change_me
     volumes:
       - ./db/init.sql:/docker-entrypoint-initdb.d/01_init.sql:ro
+    networks:
+      - backend
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres -d learning_portal"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d learning_portal"]
       interval: 2s
       timeout: 3s
       retries: 15
@@ -19,23 +21,39 @@ services:
     build: ./app
     environment:
       DATABASE_URL: postgresql://portal_app:portal_app_demo_pass@db:5432/learning_portal
-      STORAGE_ROOT: /data/storage
+      PUBLIC_ROOT: /data/public
+      PRIVATE_ROOT: /data/private
     volumes:
-      - portal_storage:/data/storage
+      # 修正（構成層）：公開してよい物と非公開の物を別のボリュームに分ける
+      - portal_public:/data/public
+      - portal_private:/data/private
     depends_on:
       db:
         condition: service_healthy
+    expose:
+      - "8000"
+    networks:
+      - frontend
+      - backend
 
   gateway:
     image: nginx:1.27-alpine
     volumes:
       - ./gateway/nginx.conf:/etc/nginx/conf.d/default.conf:ro
-      # 設定の不備：利用者一覧の書き出しを含む保管領域を、まるごと Web サーバに渡している
-      - portal_storage:/srv/portal_storage:ro
+      # 修正（構成層）：Web サーバには公開用のボリュームだけを渡す（portal_private は渡さない）
+      - portal_public:/srv/public:ro
     depends_on:
       - app
     ports:
       - "127.0.0.1:${LAB_PORT:-21140}:8080"
+    networks:
+      - frontend
+
+networks:
+  frontend:
+  backend:
+    internal: true
 
 volumes:
-  portal_storage:
+  portal_public:
+  portal_private:
