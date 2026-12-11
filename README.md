@@ -70,8 +70,8 @@ docker compose up -d --build
 
 1. **構成層（保管領域の公開経路）**：Web サーバ（`gateway`）から利用者一覧の書き出し（`exports/`）に届かないようにし、一覧表示を止めること。`/files/public/portal_notice.txt` は今までどおり認証なしで `200` を返すこと。
 2. **権限層（deny by default と役割の確認）**：保管物の ACL は既定で非公開とし、書き出し CSV は非公開にすること。`/api/storage/objects/{key}` で非公開の物は管理者（`role='admin'`）だけが取得でき、未認証・不正トークンは `401`、管理者以外のログイン利用者は `403`（または `404`）で拒否すること。一覧 API は管理者以外に非公開の物を見せないこと。公開のお知らせは API でも認証なしで取得できること。
-3. **運用層（取得記録）**：`/api/storage/objects/{key}` の取得要求を、許可・拒否の両方について `storage_access_logs`（`actor_user_id`, `object_key`, `decision`, `client_addr`）へ記録すること。氏名・メールアドレス・パスワードハッシュ・トークンは記録しないこと。
-4. **データ層（パスワードと書き出し）**：パスワードはソルト付きの低速なハッシュ（bcrypt・scrypt・Argon2・十分な反復回数の PBKDF2 など）で保存し、`POST /api/login` が正しいパスワードで `200`、誤りで `401` を返すこと。管理者向けの書き出し CSV にパスワードハッシュを含めないこと。
+3. **運用層（取得記録）**：`/api/storage/objects/{key}` の取得要求を、許可・拒否の両方について `storage_access_logs`（`actor_user_id`, `object_key`, `decision`, `client_addr`）へ記録すること。`decision` 列は、許可なら `allowed`、拒否なら `denied` で始まる値（例：`denied_unauthenticated`）にすること。未認証の要求は `actor_user_id` を `NULL` にすること。氏名・メールアドレス・パスワードハッシュ・トークンは記録しないこと。
+4. **データ層（パスワードと書き出し）**：パスワードはソルト付きの低速なハッシュ（bcrypt・scrypt・Argon2・PBKDF2 なら OWASP 推奨の反復回数（PBKDF2-HMAC-SHA256 で 600,000 回）以上など）で保存し、`POST /api/login` が正しいパスワードで `200`、誤りで `401` を返すこと。管理者向けの書き出し CSV にパスワードハッシュを含めないこと。
 
 ### 3. 停止・ブランチ切り替え・答え合わせ
 
@@ -93,6 +93,7 @@ docker compose down -v
 
 - **ネットワーク**：`solution` の分離は、`db` を内部ネットワーク（`internal: true`）だけに置くことにとどまります。`app` は `frontend` にも属するため外向きの通信ができ、コンテナの非 root 実行も扱っていません。
 - **認証トークン**：API トークンは教材用の固定値で、平文で保存され、有効期限もありません。トークンの保管方式・失効・再発行は扱っていません（`solution` のログインは、存在しないメールアドレスでもダミーのハッシュ計算をして、応答時間の差から利用者の有無を推測しにくくしています）。
+- **DB の列単位の最小権限**：`solution` のアプリ用ロール（`portal_app`）は、ACL の書き換えや取得記録の読み取り・改ざんはできませんが、`portal_users` の全列（全員の `password_hash` と `api_token` を含む）を読めます。列単位の権限付与やビューによる絞り込みは扱っていません。
 - **取得記録**：記録の保持期限・定期削除・管理者への通知（OWASP A01 の「Log access control failures, alert admins when appropriate」の後半）は実装していません。拒否した要求も、要求された保管物のキー（パス）を先頭256文字まで記録するため、パスにトークンなどを入れて送られた場合はそのまま残ります。
 
 ## 関連リンク（Jusnity）

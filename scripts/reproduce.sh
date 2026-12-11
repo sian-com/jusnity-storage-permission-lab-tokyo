@@ -3,7 +3,12 @@
 # 1件でも期待と違えば終了コード 1 で止まる。対象は 127.0.0.1 の自分のラボだけ。
 set -euo pipefail
 
-cd "$(dirname "$0")/.."
+# Compose ファイルのある場所で docker compose を実行する。スクリプトを別の場所へ置いて実行した場合は、
+# 現在のディレクトリ（ラボの作業ディレクトリ）をそのまま使う。
+SCRIPT_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+if [[ -f "${SCRIPT_ROOT}/docker-compose.yml" ]]; then
+  cd "$SCRIPT_ROOT"
+fi
 PORT="${LAB_PORT:-21140}"
 BASE_URL="http://127.0.0.1:${PORT}"
 EXPORT_KEY="exports/member_export_20260401.csv"
@@ -15,8 +20,30 @@ for cmd in curl python3 docker; do
   fi
 done
 
+if ! docker compose config --quiet >/dev/null 2>&1; then
+  echo "ERROR: no Compose project found in $(pwd); run this script from the lab repository root" >&2
+  exit 1
+fi
+
 TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "$TMP_DIR"' EXIT
+
+# get_ok <step> <out> <path> [token]：200 以外なら「再現できなかった」として終了コード 1 で止める
+get_ok() {
+  local step="$1" out="$2" path="$3" tok="${4:-}" code
+  local args=(-sS -m 5 -o "$out" -w '%{http_code}')
+  if [[ -n "$tok" ]]; then
+    args+=(-H "Authorization: Bearer ${tok}")
+  fi
+  if ! code="$(curl "${args[@]}" "${BASE_URL}${path}")"; then
+    echo "ERROR: curl could not reach ${BASE_URL}${path}" >&2
+    exit 1
+  fi
+  if [[ "$code" != "200" ]]; then
+    echo "NOT REPRODUCED [${step}]: GET ${path} returned HTTP ${code} (expected 200 on the vulnerable main)" >&2
+    exit 1
+  fi
+}
 
 psql_q() {
   docker compose exec -T db psql -U postgres -d learning_portal -t -A -v ON_ERROR_STOP=1 -c "$1"
@@ -44,9 +71,9 @@ if ! [[ "$pre_logs" =~ ^[0-9]+$ ]]; then
 fi
 
 echo "=== [1] Layer 1 (config): web server publishes the whole storage area with directory listing ==="
-curl -fsS -m 5 "${BASE_URL}/files/" > "$TMP_DIR/root_index.html"
-curl -fsS -m 5 "${BASE_URL}/files/exports/" > "$TMP_DIR/exports_index.html"
-curl -fsS -m 5 "${BASE_URL}/files/${EXPORT_KEY}" > "$TMP_DIR/leaked.csv"
+get_ok 1 "$TMP_DIR/root_index.html" "/files/"
+get_ok 1 "$TMP_DIR/exports_index.html" "/files/exports/"
+get_ok 1 "$TMP_DIR/leaked.csv" "/files/${EXPORT_KEY}"
 
 python3 - "$TMP_DIR/root_index.html" "$TMP_DIR/exports_index.html" "$TMP_DIR/leaked.csv" <<'PY'
 import csv, io, pathlib, sys
@@ -71,9 +98,9 @@ print(f"REPRODUCED [1]: /files/ lists the storage area; unauthenticated download
 PY
 
 echo "=== [2] Layer 2 (permission): ACL defaults to public-read and the API checks no role ==="
-curl -fsS -m 5 "${BASE_URL}/api/storage/objects" > "$TMP_DIR/list_unauth.json"
-curl -fsS -m 5 "${BASE_URL}/api/storage/objects/${EXPORT_KEY}" > "$TMP_DIR/api_unauth.csv"
-curl -fsS -m 5 -H "Authorization: Bearer tok_lab_learner" "${BASE_URL}/api/storage/objects/${EXPORT_KEY}" > "$TMP_DIR/api_learner.csv"
+get_ok 2 "$TMP_DIR/list_unauth.json" "/api/storage/objects"
+get_ok 2 "$TMP_DIR/api_unauth.csv" "/api/storage/objects/${EXPORT_KEY}"
+get_ok 2 "$TMP_DIR/api_learner.csv" "/api/storage/objects/${EXPORT_KEY}" tok_lab_learner
 acl_default="$(psql_q "SELECT column_default FROM information_schema.columns WHERE table_name='storage_objects' AND column_name='acl';")"
 
 python3 - "$TMP_DIR/list_unauth.json" "$TMP_DIR/api_unauth.csv" "$TMP_DIR/api_learner.csv" "$TMP_DIR/leaked.csv" "$acl_default" <<'PY'
