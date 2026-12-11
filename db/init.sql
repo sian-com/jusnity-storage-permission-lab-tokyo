@@ -32,17 +32,17 @@ CREATE TABLE storage_access_logs (
 );
 
 INSERT INTO portal_users (user_id, display_name, email, affiliation, role, password_hash, api_token) VALUES
-    (1, '高橋 次郎', 'jiro.takahashi@example.invalid', '東京都サンプル区 デジタル推進課', 'admin',
+    (1, '高橋 次郎', 'jiro.takahashi@example.invalid', 'サンプル市 デジタル推進課', 'admin',
         encode(sha256('Lab-Admin-Pass-01'::bytea), 'hex'), 'tok_lab_admin'),
-    (2, '山田 太郎', 'taro.yamada@example.invalid', '東京都サンプル区 総務課', 'learner',
+    (2, '山田 太郎', 'taro.yamada@example.invalid', 'サンプル市 総務課', 'learner',
         encode(sha256('Lab-Demo-Pass-01'::bytea), 'hex'), 'tok_lab_learner'),
-    (3, '佐藤 花子', 'hanako.sato@example.invalid', '東京都サンプル区 税務課', 'learner',
+    (3, '佐藤 花子', 'hanako.sato@example.invalid', 'サンプル市 税務課', 'learner',
         encode(sha256('Lab-Demo-Pass-01'::bytea), 'hex'), NULL),
-    (4, '鈴木 一郎', 'ichiro.suzuki@example.invalid', '東京都サンプル区 福祉課', 'learner',
+    (4, '鈴木 一郎', 'ichiro.suzuki@example.invalid', 'サンプル市 福祉課', 'learner',
         encode(sha256('Lab-Demo-Pass-02'::bytea), 'hex'), NULL),
-    (5, '伊藤 美咲', 'misaki.ito@example.invalid', '一般（区民）', 'learner',
+    (5, '伊藤 美咲', 'misaki.ito@example.invalid', '一般（市民）', 'learner',
         encode(sha256('Lab-Demo-Pass-03'::bytea), 'hex'), NULL),
-    (6, '渡辺 健太', 'kenta.watanabe@example.invalid', '一般（区民）', 'learner',
+    (6, '渡辺 健太', 'kenta.watanabe@example.invalid', '一般（市民）', 'learner',
         encode(sha256('Lab-Demo-Pass-04'::bytea), 'hex'), NULL);
 
 -- 公開のお知らせは acl を明示。利用者一覧の書き出しは acl を書き忘れ、既定の public-read になっている
