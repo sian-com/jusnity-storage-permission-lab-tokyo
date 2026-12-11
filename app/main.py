@@ -79,9 +79,21 @@ def write_seed_objects() -> None:
         path.write_text(text, encoding="utf-8")
 
 
+# 存在しない利用者のログインで照合に使う bcrypt のダミーハッシュ（起動時に同じコスト 10 で作る）
+DUMMY_HASH = {"value": ""}
+
+
+def make_dummy_hash() -> None:
+    with connect() as conn:
+        DUMMY_HASH["value"] = conn.execute(
+            "SELECT crypt(encode(gen_random_bytes(16), 'hex'), gen_salt('bf', 10))"
+        ).fetchone()[0]
+
+
 @asynccontextmanager
 async def lifespan(_app):
     wait_db()
+    make_dummy_hash()
     write_seed_objects()
     yield
 
@@ -159,14 +171,16 @@ class LoginBody(BaseModel):
 
 @app.post("/api/login")
 def login(body: LoginBody):
-    # 修正（データ層）：bcrypt のハッシュと照合する（比較は DB の crypt() で行う）
+    # 修正（データ層）：bcrypt のハッシュと照合する（比較は DB の crypt() で行う）。
+    # 存在しないメールアドレスでも同じコストのダミーハッシュで計算し、応答時間の差から利用者の有無を推測しにくくする
     with connect() as conn:
         row = conn.execute(
-            "SELECT user_id, display_name FROM portal_users "
-            "WHERE email = %s AND password_hash = crypt(%s, password_hash)",
-            (body.email, body.password),
+            "SELECT user_id, display_name, password_hash FROM portal_users WHERE email = %s",
+            (body.email,),
         ).fetchone()
-    if row is None:
+        stored = row[2] if row else DUMMY_HASH["value"]
+        matched = conn.execute("SELECT %s = crypt(%s, %s)", (stored, body.password, stored)).fetchone()[0]
+    if row is None or not matched:
         return JSONResponse({"detail": "invalid_credentials"}, status_code=401, headers=NO_STORE)
     return JSONResponse({"ok": True, "user_id": row[0], "display_name": row[1]}, headers=NO_STORE)
 

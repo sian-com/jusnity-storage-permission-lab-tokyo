@@ -17,7 +17,17 @@ for cmd in curl python3 docker; do
 done
 
 TMP_DIR="$(mktemp -d)"
-trap 'rm -rf "$TMP_DIR"' EXIT
+PROBE_KEY=""
+PROBE_PENDING=0
+# 途中で失敗しても、確認用に足した保管物（DB の行とファイル）と一時ディレクトリを片付ける
+cleanup() {
+  if [[ "$PROBE_PENDING" -eq 1 && -n "$PROBE_KEY" ]]; then
+    psql_q "DELETE FROM storage_objects WHERE object_key = '${PROBE_KEY}';" >/dev/null 2>&1 || true
+    docker compose exec -T app rm -f "/data/private/${PROBE_KEY}" >/dev/null 2>&1 || true
+  fi
+  rm -rf "$TMP_DIR"
+}
+trap cleanup EXIT
 
 psql_q() {
   docker compose exec -T db psql -U postgres -d learning_portal -t -A -v ON_ERROR_STOP=1 -c "$1"
@@ -121,7 +131,18 @@ b = gp.get("8080/tcp") or []
 others = [k for k, v in gp.items() if v and k != "8080/tcp"]
 if others or len(b) != 1 or b[0].get("HostIp") != "127.0.0.1" or b[0].get("HostPort") != port:
     sys.exit(f"FAIL: gateway must publish only 127.0.0.1:{port}, got {gp}")
-print(f"PASS [1b]: private volume {private[0]} is not mounted in gateway; only gateway publishes 127.0.0.1:{port}.")
+db_nets = list(inspect(db, "{{json .NetworkSettings.Networks}}").keys())
+gw_nets = set(inspect(gw, "{{json .NetworkSettings.Networks}}").keys())
+if not db_nets:
+    sys.exit("FAIL: db is not attached to any network")
+for net in db_nets:
+    internal = subprocess.check_output(["docker", "network", "inspect", "-f", "{{.Internal}}", net], text=True).strip()
+    if internal != "true":
+        sys.exit(f"FAIL: db network {net} must be internal (no external route), got Internal={internal}")
+if gw_nets & set(db_nets):
+    sys.exit(f"FAIL: gateway shares a network with db: {sorted(gw_nets & set(db_nets))}")
+print(f"PASS [1b]: private volume {private[0]} is not mounted in gateway; only gateway publishes 127.0.0.1:{port}; "
+      f"db sits only on internal network(s) {db_nets} not shared with gateway.")
 PY
 
 echo "=== [2] Layer 2 (permission): deny by default, admin-only private objects, filtered listing ==="
@@ -135,6 +156,7 @@ fi
 PROBE_ID="lab_probe_$(date +%s)_${RANDOM}"
 PROBE_KEY="exports/${PROBE_ID}.csv"
 PROBE_MARK="PROBE-${PROBE_ID}"
+PROBE_PENDING=1
 docker compose exec -T app sh -c 'mkdir -p /data/private/exports && printf "%s\n" "$1" > "/data/private/exports/$2.csv"' sh "$PROBE_MARK" "$PROBE_ID"
 psql_q "INSERT INTO storage_objects (object_key, content_type) VALUES ('${PROBE_KEY}', 'text/csv');" >/dev/null
 
@@ -202,6 +224,7 @@ PY
 # 確認用に足した保管物を片付ける（取得記録は残す）
 psql_q "DELETE FROM storage_objects WHERE object_key = '${PROBE_KEY}';" >/dev/null
 docker compose exec -T app rm -f "/data/private/${PROBE_KEY}"
+PROBE_PENDING=0
 
 docker compose exec -T app python3 - <<'PY'
 import os, sys, psycopg
