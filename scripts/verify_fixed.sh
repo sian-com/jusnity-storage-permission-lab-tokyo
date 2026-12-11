@@ -4,7 +4,12 @@
 # 対象は 127.0.0.1 の自分のラボだけ。
 set -euo pipefail
 
-cd "$(dirname "$0")/.."
+# Compose ファイルのある場所で docker compose を実行する。スクリプトを別の場所へ置いて実行した場合は、
+# 現在のディレクトリ（ラボの作業ディレクトリ）をそのまま使う。
+SCRIPT_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+if [[ -f "${SCRIPT_ROOT}/docker-compose.yml" ]]; then
+  cd "$SCRIPT_ROOT"
+fi
 PORT="${LAB_PORT:-21140}"
 BASE_URL="http://127.0.0.1:${PORT}"
 EXPORT_KEY="exports/member_export_20260401.csv"
@@ -15,6 +20,11 @@ for cmd in curl python3 docker; do
     exit 1
   fi
 done
+
+if ! docker compose config --quiet >/dev/null 2>&1; then
+  echo "ERROR: no Compose project found in $(pwd); run this script from the lab repository root" >&2
+  exit 1
+fi
 
 TMP_DIR="$(mktemp -d)"
 PROBE_KEY=""
@@ -271,7 +281,7 @@ expected = [
     (2, FUZZY, "denied_forbidden"),
     (2, FUZZY, "denied_forbidden"),
     (2, "exports/does_not_exist.csv", "denied_forbidden"),
-    (1, "exports/does_not_exist.csv", "not_found"),
+    (1, "exports/does_not_exist.csv", "denied_not_found"),
     (None, probe, "denied_unauthenticated"),
     (2, probe, "denied_forbidden"),
     (1, probe, "allowed"),
@@ -287,7 +297,7 @@ for i, (row, (actor, key, decision)) in enumerate(zip(rows, expected), 1):
 for secret in ("山田 太郎", "佐藤 花子", "高橋 次郎", "@example.invalid", "tok_", "Lab-", "$2a$"):
     if secret in raw:
         sys.exit(f"FAIL: access log contains sensitive value {secret!r}")
-print(f"PASS [3a]: {len(rows)} object requests matched storage_access_logs 1-to-1 (allowed/denied/not_found) with no names, emails, hashes or tokens.")
+print(f"PASS [3a]: {len(rows)} object requests matched storage_access_logs 1-to-1 (allowed / denied_*) with no names, emails, hashes or tokens.")
 PY
 
 docker compose exec -T app python3 - <<'PY'

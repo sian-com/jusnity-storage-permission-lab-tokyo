@@ -225,12 +225,12 @@ def get_object(object_key: str, request: Request):
             record_access(user, object_key, "denied_forbidden", request)
             return deny(403, "forbidden")
         if row is None:
-            record_access(user, object_key, "not_found", request)
+            record_access(user, object_key, "denied_not_found", request)
             return deny(404, "not_found")
 
     path = object_path(row[0])
     if path is None or not path.is_file():
-        record_access(user, object_key, "not_found", request)
+        record_access(user, object_key, "denied_not_found", request)
         return deny(404, "not_found")
     # 記録できないときは非公開の物を返さない（記録の無い取得を作らない）
     if not record_access(user, row[0], "allowed", request) and not is_public:
